@@ -58,6 +58,24 @@ pub fn build(builder: *std.Build) void {
     module.linkLibrary(harfbuzz.artifact("harfbuzz"));
     module.linkLibrary(freetype.artifact("freetype"));
 
+    const sdf = @embedFile("src/shaders/sdf.wgsl");
+    const shaders = builder.addWriteFiles();
+    inline for (.{
+        .{ "rect", sdf ++ @embedFile("src/shaders/rect.wgsl") },
+        .{ "adjust", @embedFile("src/shaders/adjust.wgsl") },
+        .{ "blur", @embedFile("src/shaders/blur.wgsl") },
+        .{ "composite", sdf ++ @embedFile("src/shaders/composite.wgsl") },
+        .{ "quad", @embedFile("src/shaders/quad.wgsl") },
+    }) |shader| {
+        const name, const source = shader;
+        const naga = builder.addSystemCommand(&.{"naga"});
+        naga.addFileArg(shaders.add(name ++ ".wgsl", source));
+        const spirv = naga.addOutputFileArg(name ++ ".spv");
+        module.addAnonymousImport(name ++ ".spv", .{
+            .root_source_file = spirv,
+        });
+    }
+
     const unit_tests = builder.addTest(.{
         .root_module = module,
     });
