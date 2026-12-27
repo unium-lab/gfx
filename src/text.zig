@@ -1,5 +1,9 @@
 const std = @import("std");
 
+const Color = @import("Color.zig");
+pub const Layout = @import("text/Layout.zig");
+pub const Typesetter = @import("text/Typesetter.zig");
+
 pub const Error = std.mem.Allocator.Error || error{
     FontLoad,
     FreeType,
@@ -33,4 +37,17 @@ pub const TextStyle = struct {
     tracking: f32 = 0,
     width: ?f32 = null,
     alignment: TextAlign = .start,
+};
+
+pub const Text = struct {
+    x: f32,
+    y: f32,
+    layout: *Layout,
+    color: Color = .white,
+};
+
+pub const Caret = struct {
+    x: f32,
+    y: f32,
+    height: f32,
 };
