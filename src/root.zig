@@ -29,6 +29,12 @@ const shape = @import("shape.zig");
 pub const Border = shape.Border;
 pub const Circle = shape.Circle;
 pub const Rect = shape.Rect;
+const text = @import("text.zig");
+pub const Font = text.Font;
+pub const FontOptions = text.FontOptions;
+pub const TextAlign = text.TextAlign;
+pub const TextStyle = text.TextStyle;
+pub const Variation = text.Variation;
 
 test {
     std.testing.refAllDecls(@This());

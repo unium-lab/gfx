@@ -4,11 +4,39 @@ pub fn build(builder: *std.Build) void {
     const target = builder.standardTargetOptions(.{});
     const optimize = builder.standardOptimizeOption(.{});
 
+    const freetype = builder.dependency("freetype", .{
+        .target = target,
+        .optimize = optimize,
+        // The bitmaps of color emoji are stored as PNG.
+        .@"enable-libpng" = true,
+    });
+    const harfbuzz = builder.dependency("harfbuzz", .{
+        .target = target,
+        .optimize = optimize,
+    });
+    const translate_text = builder.addTranslateC(.{
+        .root_source_file = builder.path("src/text.h"),
+        .target = target,
+        .optimize = optimize,
+    });
+    // The packages wrap the original sources, which hold the headers.
+    const freetype_source = freetype.builder.dependency("freetype", .{});
+    const harfbuzz_source = harfbuzz.builder.dependency("harfbuzz", .{});
+    translate_text.addIncludePath(freetype_source.path("include"));
+    translate_text.addIncludePath(harfbuzz_source.path("src"));
+
     const module = builder.addModule("gfx", .{
         .root_source_file = builder.path("src/root.zig"),
         .target = target,
         .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{.{
+            .name = "ft",
+            .module = translate_text.createModule(),
+        }},
     });
+    module.linkLibrary(harfbuzz.artifact("harfbuzz"));
+    module.linkLibrary(freetype.artifact("freetype"));
 
     const unit_tests = builder.addTest(.{
         .root_module = module,
