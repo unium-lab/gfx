@@ -29,6 +29,7 @@ const shape = @import("shape.zig");
 pub const Border = shape.Border;
 pub const Circle = shape.Circle;
 pub const Rect = shape.Rect;
+pub const Surface = @import("surface.zig").Surface;
 const text = @import("text.zig");
 pub const Caret = text.Caret;
 pub const Font = text.Font;

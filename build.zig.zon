@@ -17,6 +17,14 @@
             .url = "git+https://github.com/allyourcodebase/harfbuzz.git#d055840ecefefcd57f5ddeb2fa8c83fafed1a40b",
             .hash = "harfbuzz-14.1.0-Ip1VAuGZAAC1jdxPHOMPoHyi-50Hm_q4bveaVflELHGw",
         },
+        .vulkan = .{
+            .url = "git+https://github.com/Snektron/vulkan-zig.git#5fdcec267c5fdfdb7d3618d5db0475372b17d3d1",
+            .hash = "vulkan-0.0.0-r7Ytx_uJAwBcp9ZoGQHwEQ0OWIfSErGulcgjKI8lZRPS",
+        },
+        .vulkan_headers = .{
+            .url = "https://github.com/KhronosGroup/Vulkan-Headers/archive/refs/tags/v1.4.363.tar.gz",
+            .hash = "N-V-__8AAGluhwIkfWs_S_i5ctSYH58cXuq_SYTNZ0nVUUlN",
+        },
         .xenoglyph = .{
             .url = "git+https://github.com/pedronaugusto/xenoglyph#3190e60975bc8a9c08d324f67b39a3fda305a901",
             .hash = "xenoglyph-0.7.0-YKXZlavtVAB6pmuN3KbaWMenwpvPO875_wwy9AisxuC3",

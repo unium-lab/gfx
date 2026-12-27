@@ -30,6 +30,11 @@ pub fn build(builder: *std.Build) void {
     translate_text.addIncludePath(freetype_source.path("include"));
     translate_text.addIncludePath(harfbuzz_source.path("src"));
 
+    const vulkan_headers = builder.dependency("vulkan_headers", .{});
+    const vulkan = builder.dependency("vulkan", .{
+        .registry = vulkan_headers.path("registry/vk.xml"),
+    });
+
     const module = builder.addModule("gfx", .{
         .root_source_file = builder.path("src/root.zig"),
         .target = target,
@@ -39,6 +44,10 @@ pub fn build(builder: *std.Build) void {
             .{
                 .name = "ft",
                 .module = translate_text.createModule(),
+            },
+            .{
+                .name = "vulkan",
+                .module = vulkan.module("vulkan-zig"),
             },
             .{
                 .name = "xenoglyph",
