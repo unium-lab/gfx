@@ -14,6 +14,11 @@ pub fn build(builder: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
+    const xenoglyph = builder.dependency("xenoglyph", .{
+        .target = target,
+        .optimize = optimize,
+    });
+
     const translate_text = builder.addTranslateC(.{
         .root_source_file = builder.path("src/text.h"),
         .target = target,
@@ -30,10 +35,16 @@ pub fn build(builder: *std.Build) void {
         .target = target,
         .optimize = optimize,
         .link_libc = true,
-        .imports = &.{.{
-            .name = "ft",
-            .module = translate_text.createModule(),
-        }},
+        .imports = &.{
+            .{
+                .name = "ft",
+                .module = translate_text.createModule(),
+            },
+            .{
+                .name = "xenoglyph",
+                .module = xenoglyph.module("xenoglyph"),
+            },
+        },
     });
     module.linkLibrary(harfbuzz.artifact("harfbuzz"));
     module.linkLibrary(freetype.artifact("freetype"));

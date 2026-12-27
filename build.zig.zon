@@ -17,6 +17,10 @@
             .url = "git+https://github.com/allyourcodebase/harfbuzz.git#d055840ecefefcd57f5ddeb2fa8c83fafed1a40b",
             .hash = "harfbuzz-14.1.0-Ip1VAuGZAAC1jdxPHOMPoHyi-50Hm_q4bveaVflELHGw",
         },
+        .xenoglyph = .{
+            .url = "git+https://github.com/pedronaugusto/xenoglyph#3190e60975bc8a9c08d324f67b39a3fda305a901",
+            .hash = "xenoglyph-0.7.0-YKXZlavtVAB6pmuN3KbaWMenwpvPO875_wwy9AisxuC3",
+        },
     },
     .paths = .{
         "build.zig",
