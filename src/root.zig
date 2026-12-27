@@ -15,6 +15,20 @@ pub const Bounds = geometry.Bounds;
 pub const Corners = geometry.Corners;
 pub const Extent = geometry.Extent;
 pub const Point = geometry.Point;
+const image = @import("image.zig");
+pub const Fit = image.Fit;
+pub const Image = image.Image;
+pub const ImageData = image.ImageData;
+pub const Picture = image.Picture;
+pub const Layer = @import("layer.zig").Layer;
+const material = @import("material.zig");
+pub const Material = material.Material;
+pub const MaterialFill = material.MaterialFill;
+pub const MaterialSource = material.MaterialSource;
+const shape = @import("shape.zig");
+pub const Border = shape.Border;
+pub const Circle = shape.Circle;
+pub const Rect = shape.Rect;
 
 test {
     std.testing.refAllDecls(@This());
