@@ -29,7 +29,6 @@ pub const Line = struct {
 
 width: f32,
 height: f32,
-// A layout drawn at another scale than this comes out at the wrong size.
 scale: f32,
 
 glyphs: []Glyph,
@@ -40,6 +39,7 @@ line_height: f32,
 size: i32,
 generation: u32,
 last_used: u32 = 0,
+holders: u32 = 0,
 
 const Layout = @This();
 

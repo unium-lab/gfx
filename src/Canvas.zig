@@ -541,6 +541,8 @@ pub fn textLayout(
     return self.texts.cached(string, style, self.scale);
 }
 
+/// Create the layout again when the scale of the frame changes, or it is
+/// drawn at the wrong size.
 pub fn createTextLayout(
     self: *Canvas,
     string: []const u8,

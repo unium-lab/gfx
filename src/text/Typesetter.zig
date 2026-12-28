@@ -49,7 +49,7 @@ pub fn init(allocator: std.mem.Allocator) Error!Typesetter {
 pub fn deinit(self: *Typesetter) void {
     const allocator = self.allocator;
     var cached_layouts = self.cache.valueIterator();
-    while (cached_layouts.next()) |layout| self.destroy(layout.*);
+    while (cached_layouts.next()) |layout| self.free(layout.*);
     self.cache.deinit(allocator);
 
     self.placed.deinit(allocator);
@@ -77,10 +77,11 @@ pub fn endFrame(self: *Typesetter) void {
 
     var entries = self.cache.iterator();
     while (entries.next()) |entry| {
-        const idle = self.frame -% entry.value_ptr.*.last_used;
-        if (idle < cache_lifetime) continue;
+        const layout = entry.value_ptr.*;
+        const idle = self.frame -% layout.last_used;
+        if (layout.holders > 0 or idle < cache_lifetime) continue;
 
-        self.destroy(entry.value_ptr.*);
+        self.free(layout);
         self.cache.removeByPtr(entry.key_ptr);
     }
 }
@@ -93,7 +94,16 @@ pub fn cached(
     style: TextStyle,
     scale: f32,
 ) ?*Layout {
-    if (style.fonts.len == 0) return null;
+    return self.find(string, style, scale) catch null;
+}
+
+fn find(
+    self: *Typesetter,
+    string: []const u8,
+    style: TextStyle,
+    scale: f32,
+) Error!*Layout {
+    if (style.fonts.len == 0) return error.NoFont;
 
     const request: Request = .from(style, scale);
     const key = cacheKey(string, style, request);
@@ -103,29 +113,34 @@ pub fn cached(
         return found;
     }
 
-    const layout = self.build(string, style, request) catch return null;
+    const layout = try self.build(string, style, request);
+    errdefer self.free(layout);
     layout.last_used = self.frame;
-    self.cache.put(self.allocator, key, layout) catch {
-        self.destroy(layout);
-
-        return null;
-    };
+    try self.cache.put(self.allocator, key, layout);
 
     return layout;
 }
 
+/// Every caller with the same string and style shares one layout, so do not
+/// change it.
 pub fn create(
     self: *Typesetter,
     string: []const u8,
     style: TextStyle,
     scale: f32,
 ) Error!*Layout {
-    if (style.fonts.len == 0) return error.NoFont;
+    const layout = try self.find(string, style, scale);
+    layout.holders += 1;
 
-    return self.build(string, style, .from(style, scale));
+    return layout;
 }
 
 pub fn destroy(self: *Typesetter, layout: *Layout) void {
+    layout.holders -= 1;
+    layout.last_used = self.frame;
+}
+
+fn free(self: *Typesetter, layout: *Layout) void {
     self.allocator.free(layout.glyphs);
     self.allocator.free(layout.lines);
     self.allocator.free(layout.stops);
