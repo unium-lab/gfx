@@ -46,11 +46,10 @@ pub fn init(gpu: *Gpu, transparent: bool) Error!Swapchain {
 
     // Colors are blended as they are stored, so not an sRGB format,
     // which would blend them as light.
-    const preferred = [_]vk.Format{
+    for ([_]vk.Format{
         .b8g8r8a8_unorm,
         .r8g8b8a8_unorm,
-    };
-    for (preferred) |format| {
+    }) |format| {
         for (formats) |offered| {
             const matches = offered.format == format and offered.color_space == .srgb_nonlinear_khr;
             if (matches) {
@@ -263,11 +262,10 @@ fn presentMode(gpu: *Gpu, vsync: bool) Error!vk.PresentModeKHR {
     );
     defer gpu.allocator.free(offered);
 
-    const unthrottled = [_]vk.PresentModeKHR{
+    for ([_]vk.PresentModeKHR{
         .immediate_khr,
         .mailbox_khr,
-    };
-    for (unthrottled) |mode| {
+    }) |mode| {
         const found = std.mem.findScalar(vk.PresentModeKHR, offered, mode);
         if (found != null) return mode;
     }

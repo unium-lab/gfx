@@ -41,13 +41,12 @@ pub const Composite = struct {
         const cos = @cos(self.rotation);
         const sin = @sin(self.rotation);
         var held: [4]f32 = .{ inf, inf, -inf, -inf };
-        const corners = [_][2]usize{
+        for ([_][2]usize{
             .{ 0, 1 },
             .{ 2, 1 },
             .{ 0, 3 },
             .{ 2, 3 },
-        };
-        for (corners) |corner| {
+        }) |corner| {
             const dx = (area[corner[0]] - self.origin[0]) * self.scale;
             const dy = (area[corner[1]] - self.origin[1]) * self.scale;
             const x = self.origin[0] + dx * cos - dy * sin;

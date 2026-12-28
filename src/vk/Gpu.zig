@@ -376,11 +376,10 @@ fn hostCopyIsCheap(self: *Gpu) bool {
     );
     if (drawn_from == null) return false;
 
-    const formats = [_]vk.Format{
+    for ([_]vk.Format{
         .r8_unorm,
         .r8g8b8a8_unorm,
-    };
-    for (formats) |format| {
+    }) |format| {
         var query: vk.HostImageCopyDevicePerformanceQuery = .{
             .optimal_device_access = .false,
             .identical_memory_layout = .false,
@@ -411,11 +410,8 @@ fn hostCopyIsCheap(self: *Gpu) bool {
 }
 
 fn openLibrary() Error!std.DynLib {
-    for (library_names) |name| {
-        const library = std.DynLib.open(name) catch continue;
-
-        return library;
-    }
+    for (library_names) |name|
+        return std.DynLib.open(name) catch continue;
 
     return error.VulkanLibrary;
 }
