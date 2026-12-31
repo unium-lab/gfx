@@ -293,27 +293,26 @@ fn build(
 }
 
 fn cacheKey(string: []const u8, style: TextStyle, request: Request) u64 {
-    var hasher = std.hash.Wyhash.init(0);
-    hasher.update(string);
-    hasher.update(std.mem.sliceAsBytes(request.fonts));
-    hasher.update(std.mem.asBytes(&request.size));
-    hasher.update(std.mem.asBytes(&request.scale));
-    hasher.update(std.mem.asBytes(&style.weight));
+    const hash = std.hash.Wyhash.hash;
+    const numbers = [_]f32{
+        @floatFromInt(request.size),
+        request.scale,
+        request.tracking,
+        style.weight,
+        // No real line height or width is negative.
+        request.line_height orelse -1,
+        request.width orelse -1,
+        @floatFromInt(@backingInt(request.alignment)),
+    };
+
+    var key = hash(0, string);
+    key = hash(key, std.mem.sliceAsBytes(request.fonts));
+    key = hash(key, std.mem.asBytes(&numbers));
 
     for (style.variations) |variation| {
-        hasher.update(variation.tag);
-        hasher.update(std.mem.asBytes(&variation.value));
+        key = hash(key, variation.tag);
+        key = hash(key, std.mem.asBytes(&variation.value));
     }
 
-    hasher.update(std.mem.asBytes(&request.tracking));
-
-    // No real line height or width is negative.
-    const line_height: f32 = request.line_height orelse -1;
-    const width: f32 = request.width orelse -1;
-
-    hasher.update(std.mem.asBytes(&line_height));
-    hasher.update(std.mem.asBytes(&width));
-    hasher.update(std.mem.asBytes(&request.alignment));
-
-    return hasher.final();
+    return key;
 }

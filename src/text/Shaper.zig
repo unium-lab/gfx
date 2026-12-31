@@ -62,29 +62,23 @@ pub fn shape(
     var start: usize = 0;
     while (start < string.len) {
         const first = decode(string[start..]);
-        const chosen = chooseFont(fonts, string, start, request.fonts);
-        var script = ft.hb_unicode_script(unicode, first.codepoint);
         var end = start + first.length;
+        const chosen = chooseFont(fonts, request.fonts, first, string[end..]);
+        var script = ft.hb_unicode_script(unicode, first.codepoint);
+
         while (end < string.len) {
             const next = decode(string[end..]);
+            const after = end + next.length;
             // A joiner or a modifier belongs to the character before it
             // whichever font holds it.
             if (!continues(next.codepoint)) {
-                const font = chooseFont(fonts, string, end, request.fonts);
+                const font = chooseFont(fonts, request.fonts, next, string[after..]);
                 if (font != chosen) break;
 
-                const next_script = ft.hb_unicode_script(
-                    unicode,
-                    next.codepoint,
-                );
-                if (specific(next_script)) {
-                    const other = next_script != script;
-                    if (specific(script) and other) break;
-
-                    script = next_script;
-                }
+                const next_script = ft.hb_unicode_script(unicode, next.codepoint);
+                script = join(script, next_script) orelse break;
             }
-            end += next.length;
+            end = after;
         }
         try self.shapeRun(fonts, string, .{
             .start = start,
@@ -162,19 +156,15 @@ fn shapeRun(
 
 fn chooseFont(
     fonts: *const Fonts,
-    string: []const u8,
-    at: usize,
     candidates: []const Font,
+    character: Decoded,
+    rest: []const u8,
 ) usize {
-    const here = decode(string[at..]);
-    const after = at + here.length;
-
     // A character followed by the emoji selector is meant in color,
     // even when a font before the emoji one has it in outline.
-    const emoji_selector = 0xFE0F;
-    const selected = after < string.len and decode(string[after..]).codepoint == emoji_selector;
+    const in_color = std.mem.startsWith(u8, rest, "\u{FE0F}");
 
-    return fonts.choose(candidates, here.codepoint, selected);
+    return fonts.choose(candidates, character.codepoint, in_color);
 }
 
 pub fn endPen(shaped: []const Shaped) f32 {
@@ -230,6 +220,23 @@ fn continues(codepoint: u21) bool {
         => true,
         else => false,
     };
+}
+
+// The script of a run that goes on with a character in `next`, or null when
+// the character has to start another run.
+fn join(script: ft.hb_script_t, next: ft.hb_script_t) ?ft.hb_script_t {
+    if (next == script or !specific(next)) return script;
+    if (!specific(script)) return next;
+
+    // Words mix kanji with kana, and fonts treat the two alike.
+    if (script == ft.HB_SCRIPT_HAN and isKana(next)) return next;
+    if (isKana(script) and next == ft.HB_SCRIPT_HAN) return script;
+
+    return null;
+}
+
+fn isKana(script: ft.hb_script_t) bool {
+    return script == ft.HB_SCRIPT_HIRAGANA or script == ft.HB_SCRIPT_KATAKANA;
 }
 
 fn specific(script: ft.hb_script_t) bool {

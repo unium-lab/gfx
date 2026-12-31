@@ -217,6 +217,8 @@ pub fn choose(
     codepoint: u21,
     in_color: bool,
 ) usize {
+    if (candidates.len == 1) return 0;
+
     if (in_color) {
         for (candidates, 0..) |font, index| {
             const face = self.faces.items[@backingInt(font)];
