@@ -93,7 +93,7 @@ pub const Pool = struct {
                 oldest orelse
                 return error.TooManyLayers;
 
-            retire(slot, gpu, &target.image);
+            target.image.retire(gpu, slot);
             target.image = try .create(gpu, .{
                 .width = width,
                 .height = height,
@@ -120,7 +120,7 @@ pub const Pool = struct {
             target.busy = false;
 
             const stale = now -% target.used > patience;
-            if (all or stale) retire(slot, gpu, &target.image);
+            if (all or stale) target.image.retire(gpu, slot);
         }
     }
 
@@ -134,8 +134,7 @@ pub const Pool = struct {
 /// the top left of as many levels as it has passes.
 pub const Pyramid = struct {
     format: vk.Format,
-    handle: vk.Image = .null,
-    memory: vk.DeviceMemory = .null,
+    image: Image = .{},
     levels: [Blur.max_passes]Image = @splat(.{}),
     used: u32 = 0,
     // The largest size asked for since `since`, so that one large blur
@@ -159,12 +158,10 @@ pub const Pyramid = struct {
             @max(self.peak[1], height),
         };
 
-        const first = self.levels[0];
-        const holds = first.width >= width and first.height >= height;
-        if (self.handle != .null and holds) return;
+        if (self.image.width >= width and self.image.height >= height) return;
 
-        const new_width = rounded(@max(first.width, self.peak[0]));
-        const new_height = rounded(@max(first.height, self.peak[1]));
+        const new_width = rounded(@max(self.image.width, self.peak[0]));
+        const new_height = rounded(@max(self.image.height, self.peak[1]));
 
         self.retire(gpu, slot);
         errdefer self.retire(gpu, slot);
@@ -174,37 +171,22 @@ pub const Pyramid = struct {
             image_zig.levelCount(new_width, new_height),
         );
 
-        self.handle = try gpu.device.createImage(&.{
-            .image_type = .@"2d",
+        self.image = try .create(gpu, .{
+            .width = new_width,
+            .height = new_height,
             .format = self.format,
-            .extent = .{
-                .width = new_width,
-                .height = new_height,
-                .depth = 1,
-            },
-            .mip_levels = count,
-            .array_layers = 1,
-            .samples = .{ .@"1" = true },
-            .tiling = .optimal,
             .usage = usage,
-            .sharing_mode = .exclusive,
-            .initial_layout = .undefined,
-        }, null);
-        self.memory = try gpu.allocate(
-            gpu.device.getImageMemoryRequirements(self.handle),
-            .{ .device_local = true },
-            .{ .image = self.handle },
-        );
-        try gpu.device.bindImageMemory(self.handle, self.memory, 0);
+            .levels = count,
+        });
 
         for (self.levels[0..count], 0..) |*level, index| {
             const number: u32 = @intCast(index);
 
             level.* = .{
-                .handle = self.handle,
+                .handle = self.image.handle,
                 .view = try image_zig.createView(
                     gpu,
-                    self.handle,
+                    self.image.handle,
                     self.format,
                     number,
                     1,
@@ -219,8 +201,8 @@ pub const Pyramid = struct {
     pub fn trim(self: *Pyramid, gpu: *Gpu, slot: *Slot, now: u32) void {
         if (now -% self.since <= patience) return;
 
-        const first = self.levels[0];
-        const oversized = first.width > rounded(self.peak[0]) or first.height > rounded(self.peak[1]);
+        const image = self.image;
+        const oversized = image.width > rounded(self.peak[0]) or image.height > rounded(self.peak[1]);
         if (oversized) self.retire(gpu, slot);
         self.peak = .{ 0, 0 };
         self.since = now;
@@ -229,37 +211,17 @@ pub const Pyramid = struct {
     /// Only once the GPU is idle.
     pub fn deinit(self: *Pyramid, gpu: *Gpu) void {
         for (self.levels) |level| gpu.device.destroyImageView(level.view, null);
-        gpu.device.destroyImage(self.handle, null);
-        gpu.device.freeMemory(self.memory, null);
+        self.image.destroy(gpu);
     }
 
     fn retire(self: *Pyramid, gpu: *Gpu, slot: *Slot) void {
         for (self.levels) |level|
             if (level.view != .null) slot.retire(gpu, .{ .view = level.view });
 
-        if (self.handle != .null) {
-            slot.retire(gpu, .{
-                .image = self.handle,
-                .memory = self.memory,
-            });
-        }
-
-        self.handle = .null;
-        self.memory = .null;
+        self.image.retire(gpu, slot);
         self.levels = @splat(.{});
     }
 };
-
-fn retire(slot: *Slot, gpu: *Gpu, image: *Image) void {
-    if (image.handle == .null) return;
-
-    slot.retire(gpu, .{
-        .view = image.view,
-        .image = image.handle,
-        .memory = image.memory,
-    });
-    image.* = .{};
-}
 
 fn bucket(side: u32, limit: u32) u32 {
     return @min(rounded(side), @max(limit, side));

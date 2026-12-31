@@ -3,6 +3,7 @@ const vk = @import("vulkan");
 
 const Gpu = @import("Gpu.zig");
 const Instance = @import("../Instance.zig");
+const ShaderSource = @import("../effects.zig").ShaderSource;
 
 pub const Error = vk.DeviceProxy.CreateSamplerError ||
     vk.DeviceProxy.CreateDescriptorSetLayoutError ||
@@ -46,7 +47,7 @@ pub const Custom = enum {
 
 const Stage = struct {
     code: []const u32,
-    entry: [*:0]const u8,
+    entry: [*:0]const u8 = "fragment",
 };
 
 format: vk.Format,
@@ -107,17 +108,8 @@ pub fn init(gpu: *Gpu, format: vk.Format) Error!Pipelines {
     self.rect_layout = try createLayout(gpu, self.rect_set);
     self.pass_layout = try createLayout(gpu, self.pass_set);
 
-    const rect = words(&rect_spirv);
-
     self.rect = try self.build(gpu, .{
-        .vertex = .{
-            .code = rect,
-            .entry = "vertex",
-        },
-        .fragment = .{
-            .code = rect,
-            .entry = "fragment",
-        },
+        .fragment = .{ .code = words(&rect_spirv) },
         .layout = self.rect_layout,
         .blend = .over,
         .instanced = true,
@@ -141,7 +133,10 @@ pub fn deinit(self: *Pipelines, gpu: *Gpu) void {
 pub fn getAdjust(self: *Pipelines, gpu: *Gpu) Error!vk.Pipeline {
     if (self.adjust != .null) return self.adjust;
 
-    self.adjust = try self.createCustom(gpu, .effect, words(&adjust_spirv), "fragment");
+    self.adjust = try self.createCustom(gpu, .effect, .{
+        .spirv = words(&adjust_spirv),
+        .entry = "fragment",
+    });
 
     return self.adjust;
 }
@@ -149,17 +144,8 @@ pub fn getAdjust(self: *Pipelines, gpu: *Gpu) Error!vk.Pipeline {
 pub fn getBlur(self: *Pipelines, gpu: *Gpu) Error!vk.Pipeline {
     if (self.blur != .null) return self.blur;
 
-    const code = words(&blur_spirv);
-
     self.blur = try self.build(gpu, .{
-        .vertex = .{
-            .code = code,
-            .entry = "vertex",
-        },
-        .fragment = .{
-            .code = code,
-            .entry = "fragment",
-        },
+        .fragment = .{ .code = words(&blur_spirv) },
         .layout = self.pass_layout,
         .blend = .constant,
     });
@@ -170,17 +156,8 @@ pub fn getBlur(self: *Pipelines, gpu: *Gpu) Error!vk.Pipeline {
 pub fn getComposite(self: *Pipelines, gpu: *Gpu) Error!vk.Pipeline {
     if (self.composite != .null) return self.composite;
 
-    const code = words(&composite_spirv);
-
     self.composite = try self.build(gpu, .{
-        .vertex = .{
-            .code = code,
-            .entry = "vertex",
-        },
-        .fragment = .{
-            .code = code,
-            .entry = "fragment",
-        },
+        .fragment = .{ .code = words(&composite_spirv) },
         .layout = self.pass_layout,
         .blend = .over,
     });
@@ -192,8 +169,7 @@ pub fn createCustom(
     self: *Pipelines,
     gpu: *Gpu,
     kind: Custom,
-    code: []const u32,
-    entry: [:0]const u8,
+    source: ShaderSource,
 ) Error!vk.Pipeline {
     return self.build(gpu, .{
         .vertex = .{
@@ -201,8 +177,8 @@ pub fn createCustom(
             .entry = @tagName(kind),
         },
         .fragment = .{
-            .code = code,
-            .entry = entry,
+            .code = source.spirv,
+            .entry = source.entry,
         },
         .layout = self.pass_layout,
         .blend = switch (kind) {
@@ -224,7 +200,8 @@ fn createSet(
 }
 
 const Recipe = struct {
-    vertex: Stage,
+    // Without one, it is the entry `vertex` in the code of the fragment stage.
+    vertex: ?Stage = null,
     fragment: Stage,
     layout: vk.PipelineLayout,
     blend: Blend,
@@ -237,15 +214,15 @@ fn build(
     recipe: Recipe,
 ) Error!vk.Pipeline {
     const device = gpu.device;
-    const vertex = try createModule(gpu, recipe.vertex.code);
-    defer device.destroyShaderModule(vertex, null);
+    const fragment = try createModule(gpu, recipe.fragment.code);
+    defer device.destroyShaderModule(fragment, null);
 
-    const shared = recipe.vertex.code.ptr == recipe.fragment.code.ptr;
-    const fragment = if (shared)
-        vertex
-    else
-        try createModule(gpu, recipe.fragment.code);
-    defer if (!shared) device.destroyShaderModule(fragment, null);
+    const vertex_stage: Stage = recipe.vertex orelse .{
+        .code = recipe.fragment.code,
+        .entry = "vertex",
+    };
+    const vertex = try createModule(gpu, vertex_stage.code);
+    defer device.destroyShaderModule(vertex, null);
 
     var vertex_input: vk.PipelineVertexInputStateCreateInfo = .{};
 
@@ -262,20 +239,17 @@ fn build(
         };
     }
 
-    const over = recipe.blend == .over;
+    const added: vk.BlendFactor, const kept: vk.BlendFactor = switch (recipe.blend) {
+        .constant => .{ .constant_alpha, .one_minus_constant_alpha },
+        .none, .over => .{ .one, .one_minus_src_alpha },
+    };
     const attachment: vk.PipelineColorBlendAttachmentState = .{
         .blend_enable = .fromBool(recipe.blend != .none),
-        .src_color_blend_factor = if (over) .one else .constant_alpha,
-        .dst_color_blend_factor = if (over)
-            .one_minus_src_alpha
-        else
-            .one_minus_constant_alpha,
+        .src_color_blend_factor = added,
+        .dst_color_blend_factor = kept,
         .color_blend_op = .add,
-        .src_alpha_blend_factor = if (over) .one else .constant_alpha,
-        .dst_alpha_blend_factor = if (over)
-            .one_minus_src_alpha
-        else
-            .one_minus_constant_alpha,
+        .src_alpha_blend_factor = added,
+        .dst_alpha_blend_factor = kept,
         .alpha_blend_op = .add,
         .color_write_mask = .{
             .r = true,
@@ -306,7 +280,7 @@ fn build(
             .{
                 .stage = .{ .vertex = true },
                 .module = vertex,
-                .p_name = recipe.vertex.entry,
+                .p_name = vertex_stage.entry,
             },
             .{
                 .stage = .{ .fragment = true },

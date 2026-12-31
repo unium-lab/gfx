@@ -136,21 +136,15 @@ const State = struct {
     cull: bool = true,
     bounds: [4]f32 = nowhere,
 
-    fn hides(
-        self: State,
-        left: f32,
-        top: f32,
-        right: f32,
-        bottom: f32,
-    ) bool {
+    fn hides(self: State, box: [4]f32) bool {
         if (!self.cull) return false;
 
         const clip = self.clip.bounds;
 
-        return right <= clip[0] or
-            left >= clip[2] or
-            bottom <= clip[1] or
-            top >= clip[3];
+        return box[2] <= clip[0] or
+            box[0] >= clip[2] or
+            box[3] <= clip[1] or
+            box[1] >= clip[3];
     }
 };
 
@@ -159,6 +153,10 @@ const LayerRecord = struct {
     effect_count: usize = 0,
     separate: bool,
     how: Composite,
+
+    fn passes(self: *const LayerRecord) []const Pass {
+        return self.effects[0..self.effect_count];
+    }
 };
 
 const Command = struct {
@@ -296,15 +294,22 @@ pub fn end(self: *Canvas) Error!void {
     for (self.commands[0..self.command_count]) |command|
         try self.replayCommand(&replay, command);
 
-    const rest = self.instance_count - replay.drawn;
-    backend.draw(replay.drawn, rest, replay.bound);
+    replay.flush(backend, self.instance_count);
     try backend.finish();
 }
 
 const Replay = struct {
     drawn: usize = 0,
     bound: u32 = 0,
+    // How many layers are open, counted from one that shows nothing.
     hidden: usize = 0,
+
+    fn flush(self: *Replay, backend: *Backend, until: usize) void {
+        if (self.hidden == 0)
+            backend.draw(self.drawn, until - self.drawn, self.bound);
+
+        self.drawn = until;
+    }
 };
 
 fn replayCommand(
@@ -315,54 +320,41 @@ fn replayCommand(
     const backend = &self.backend;
     switch (command.kind) {
         .image => {
-            const count = command.at - replay.drawn;
-            if (replay.hidden == 0)
-                backend.draw(replay.drawn, count, replay.bound);
-
-            replay.drawn = command.at;
+            replay.flush(backend, command.at);
             replay.bound = @intCast(command.index);
+        },
+        .layer_begin => {
+            const layer = &self.layers[command.index];
+            if (!layer.separate) return;
 
-            return;
+            replay.flush(backend, command.at);
+
+            if (replay.hidden > 0 or isEmpty(layer.how.region))
+                replay.hidden += 1
+            else
+                try backend.beginLayer(layer.how, swapsImages(layer.passes()));
+        },
+        .layer_end => {
+            const layer = &self.layers[command.index];
+            if (!layer.separate) return;
+
+            replay.flush(backend, command.at);
+
+            if (replay.hidden > 0)
+                replay.hidden -= 1
+            else
+                try backend.endLayer(layer.passes());
         },
         .material => {
+            replay.flush(backend, command.at);
             if (replay.hidden > 0) return;
-
-            const count = command.at - replay.drawn;
-            backend.draw(replay.drawn, count, replay.bound);
-            replay.drawn = command.at;
 
             const filled = self.passes[command.index];
             const spread = self.materials.get(filled.material).?;
 
             try backend.material(filled, .{ .sigma = spread.blur * self.scale });
-
-            return;
         },
-        .layer_begin, .layer_end => {},
     }
-
-    const layer = self.layers[command.index];
-
-    if (replay.hidden > 0) {
-        if (command.kind == .layer_begin) replay.hidden += 1 else replay.hidden -= 1;
-
-        if (replay.hidden == 0) replay.drawn = command.at;
-
-        return;
-    }
-    if (!layer.separate) return;
-
-    backend.draw(replay.drawn, command.at - replay.drawn, replay.bound);
-    replay.drawn = command.at;
-
-    const effects = layer.effects[0..layer.effect_count];
-    if (command.kind == .layer_end)
-        return backend.endLayer(effects);
-
-    if (isEmpty(layer.how.region))
-        replay.hidden = 1
-    else
-        try backend.beginLayer(layer.how, swapsImages(effects));
 }
 
 pub fn createImage(self: *Canvas, data: ImageData) Error!Image {
@@ -400,7 +392,7 @@ pub fn createImage(self: *Canvas, data: ImageData) Error!Image {
 }
 
 pub fn createShader(self: *Canvas, source: ShaderSource) Error!Shader {
-    const made = try self.backend.createShader(source);
+    const made = try self.backend.createShader(.effect, source);
 
     return .{ .custom = @fromBackingInt(made) };
 }
@@ -414,7 +406,10 @@ pub fn createMaterial(
     self: *Canvas,
     source: MaterialSource,
 ) Error!Material {
-    const made = try self.backend.createMaterial(source);
+    const made = try self.backend.createShader(.material, .{
+        .spirv = source.spirv,
+        .entry = source.entry,
+    });
     errdefer self.backend.destroyShader(made);
 
     const handle: Material = @fromBackingInt(made);
@@ -448,23 +443,26 @@ pub fn shows(self: *const Canvas, box: Bounds) bool {
     const left = state.x + box.x * self.scale;
     const top = state.y + box.y * self.scale;
 
-    return !state.hides(
+    return !state.hides(.{
         left,
         top,
         left + box.width * self.scale,
         top + box.height * self.scale,
-    );
+    });
 }
 
 pub fn image(self: *Canvas, picture: Picture) void {
     const state = self.states[self.depth];
     const s = self.scale;
-    const at_x = state.x + picture.x * s;
-    const at_y = state.y + picture.y * s;
-    const right = at_x + picture.width * s;
-    const bottom = at_y + picture.height * s;
-    if (state.hides(at_x, at_y, right, bottom)) return;
-    if (!self.hasRoom()) return;
+    const left = state.x + picture.x * s;
+    const top = state.y + picture.y * s;
+    const hidden = state.hides(.{
+        left,
+        top,
+        left + picture.width * s,
+        top + picture.height * s,
+    });
+    if (hidden or !self.hasRoom()) return;
 
     const size = self.imageSize(picture.image);
 
@@ -565,12 +563,12 @@ pub fn text(self: *Canvas, t: Text) void {
     const top = @round(state.y + t.y * self.scale);
     // A glyph may reach beyond the box of the layout by a little.
     const reach = layout.line_height;
-    const hidden = state.hides(
+    const hidden = state.hides(.{
         left - reach,
         top - reach,
         left + layout.width * self.scale + reach,
         top + layout.height * self.scale + reach,
-    );
+    });
     if (hidden) return;
 
     const fill = vector(t.color);
@@ -583,13 +581,7 @@ pub fn text(self: *Canvas, t: Text) void {
         const height: f32 = @floatFromInt(raster.height);
         const atlas_x: f32 = @floatFromInt(raster.x);
         const atlas_y: f32 = @floatFromInt(raster.y);
-        const outside = state.hides(
-            x,
-            y,
-            x + width,
-            y + height,
-        );
-        if (outside) continue;
+        if (state.hides(.{ x, y, x + width, y + height })) continue;
         if (!self.hasRoom()) return;
 
         self.add(.{
@@ -617,7 +609,8 @@ pub fn rect(self: *Canvas, r: Rect) void {
     const height = r.height * s;
     const left = state.x + r.x * s;
     const top = state.y + r.y * s;
-    if (state.hides(left, top, left + width, top + height)) return;
+    const box: [4]f32 = .{ left, top, left + width, top + height };
+    if (state.hides(box)) return;
 
     const corner_radii = self.pixelRadii(r.corners, width, height);
     // A material fills the shape from what is drawn so far, and the
@@ -625,12 +618,6 @@ pub fn rect(self: *Canvas, r: Rect) void {
     var fill = vector(r.color);
 
     if (r.material) |material| {
-        const box = .{
-            left,
-            top,
-            left + width,
-            top + height,
-        };
         self.fillWithMaterial(material, box, corner_radii, state);
 
         if (r.border.width <= 0) return;
@@ -697,11 +684,6 @@ fn fillWithMaterial(
     }
     const spread = self.materials.get(fill.material).?;
 
-    var params: [max_shader_params][4]f32 = @splat(.{ 0, 0, 0, 0 });
-    const count = @min(fill.params.len, params.len);
-
-    @memcpy(params[0..count], fill.params[0..count]);
-
     // The backdrop reaches past the shape as far as the material reads
     // and the blur spreads, but not past the frame, on whole pixels.
     const reach = (spread.reach + spread.blur * 3) * self.scale + 1;
@@ -709,7 +691,7 @@ fn fillWithMaterial(
 
     self.passes[self.pass_count] = .{
         .material = fill.material,
-        .params = params,
+        .params = padded(fill.params),
         .rect = box,
         .radii = corner_radii,
         .clip = state.clip.bounds,
@@ -853,7 +835,7 @@ pub fn pop(self: *Canvas) void {
     }
 
     const how = &layer.how;
-    how.region = self.regionOf(layer.*, state.bounds);
+    how.region = self.regionOf(layer.passes(), state.bounds);
 
     if (isEmpty(how.region)) return;
 
@@ -863,11 +845,10 @@ pub fn pop(self: *Canvas) void {
 
 fn regionOf(
     self: *Canvas,
-    layer: LayerRecord,
+    effects: []const Pass,
     bounds: [4]f32,
 ) [4]f32 {
     const frame = self.states[0].clip.bounds;
-    const effects = layer.effects[0..layer.effect_count];
     // A shader can put a color anywhere.
     if (runsShader(effects)) return frame;
     if (isEmpty(bounds)) return nowhere;
@@ -909,20 +890,10 @@ pub fn effect(self: *Canvas, added: Effect) void {
         .custom => |handle| shader: {
             std.debug.assert(self.backend.hasShader(@backingInt(handle)));
 
-            var params: [max_shader_params][4]f32 = @splat(.{
-                0,
-                0,
-                0,
-                0,
-            });
-            const count = @min(added.params.len, params.len);
-
-            @memcpy(params[0..count], added.params[0..count]);
-
             break :shader .{
                 .shader = .{
                     .shader = handle,
-                    .params = params,
+                    .params = padded(added.params),
                 },
             };
         },
@@ -980,6 +951,15 @@ fn runsShader(effects: []const Pass) bool {
         if (pass == .shader) return true;
 
     return false;
+}
+
+fn padded(params: []const [4]f32) [max_shader_params][4]f32 {
+    var all: [max_shader_params][4]f32 = @splat(.{ 0, 0, 0, 0 });
+    const count = @min(params.len, all.len);
+
+    @memcpy(all[0..count], params[0..count]);
+
+    return all;
 }
 
 fn vector(color: Color) [4]f32 {

@@ -2,6 +2,7 @@ const std = @import("std");
 const vk = @import("vulkan");
 
 const Gpu = @import("Gpu.zig");
+const Slot = @import("frame.zig").Slot;
 
 pub const Error = Gpu.Error ||
     vk.DeviceProxy.CreateImageError ||
@@ -122,6 +123,18 @@ pub const Image = struct {
         gpu.device.destroyImageView(self.view, null);
         gpu.device.destroyImage(self.handle, null);
         gpu.device.freeMemory(self.memory, null);
+        self.* = .{};
+    }
+
+    /// Destroys it once no frame uses it.
+    pub fn retire(self: *Image, gpu: *Gpu, slot: *Slot) void {
+        if (self.handle == .null) return;
+
+        slot.retire(gpu, .{
+            .view = self.view,
+            .image = self.handle,
+            .memory = self.memory,
+        });
         self.* = .{};
     }
 

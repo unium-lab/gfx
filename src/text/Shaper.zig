@@ -98,20 +98,17 @@ pub fn shape(
     }
 
     var pen: f32 = 0;
-    var index: usize = 0;
     const shaped = self.shaped.items;
-    while (index < shaped.len) {
+    for (shaped, 1..) |*glyph, next| {
+        if (isLineFeed(string[glyph.cluster])) glyph.advance = 0;
+        glyph.pen = pen;
+        pen += glyph.advance;
+
         // Glyphs of one cluster are one character to the reader, and
         // the tracking goes after all of them.
-        const cluster = shaped[index].cluster;
-        while (index < shaped.len and shaped[index].cluster == cluster) {
-            if (isLineFeed(string[cluster])) shaped[index].advance = 0;
-            shaped[index].pen = pen;
-            pen += shaped[index].advance;
-            index += 1;
-        }
+        if (next < shaped.len and shaped[next].cluster == glyph.cluster) continue;
 
-        shaped[index - 1].advance += request.tracking;
+        glyph.advance += request.tracking;
         pen += request.tracking;
     }
 

@@ -18,9 +18,7 @@ const Instance = @import("../Instance.zig");
 const layer_zig = @import("../layer.zig");
 const Composite = layer_zig.Composite;
 const max_depth = layer_zig.max_depth;
-const material_zig = @import("../material.zig");
-const MaterialPass = material_zig.MaterialPass;
-const MaterialSource = material_zig.MaterialSource;
+const MaterialPass = @import("../material.zig").MaterialPass;
 const Pipelines = @import("Pipelines.zig");
 const pass_binding = Pipelines.pass_binding;
 const rect_binding = Pipelines.rect_binding;
@@ -370,7 +368,7 @@ pub fn updateAtlas(self: *Backend, atlas: *const Atlas) Error!void {
     var end = changed.end;
     const resized = mirror.width != atlas.width or mirror.height != atlas.height;
     if (resized) {
-        self.retire(mirror);
+        mirror.retire(gpu, self.current());
         mirror.* = try .create(gpu, .{
             .width = atlas.width,
             .height = atlas.height,
@@ -470,7 +468,7 @@ pub fn createImage(
 }
 
 pub fn destroyImage(self: *Backend, handle: u32) void {
-    self.retire(&self.images.items[handle - 1]);
+    self.images.items[handle - 1].retire(self.gpu, self.current());
 }
 
 pub fn imageSize(self: *const Backend, handle: u32) Extent {
@@ -482,29 +480,25 @@ pub fn imageSize(self: *const Backend, handle: u32) Extent {
     };
 }
 
-pub fn createShader(self: *Backend, source: ShaderSource) Error!u32 {
-    const pipeline = try self.pipelines.createCustom(
-        self.gpu,
-        .effect,
-        source.spirv,
-        source.entry,
-    );
-
-    return self.keepShader(pipeline);
-}
-
-pub fn createMaterial(
+pub fn createShader(
     self: *Backend,
-    source: MaterialSource,
+    kind: Pipelines.Custom,
+    source: ShaderSource,
 ) Error!u32 {
-    const pipeline = try self.pipelines.createCustom(
-        self.gpu,
-        .material,
-        source.spirv,
-        source.entry,
-    );
+    const gpu = self.gpu;
+    const pipeline = try self.pipelines.createCustom(gpu, kind, source);
+    errdefer gpu.device.destroyPipeline(pipeline, null);
 
-    return self.keepShader(pipeline);
+    for (self.shaders.items, 0..) |*slot, index| {
+        if (slot.* != .null) continue;
+
+        slot.* = pipeline;
+
+        return @intCast(index + 1);
+    }
+    try self.shaders.append(gpu.allocator, pipeline);
+
+    return @intCast(self.shaders.items.len);
 }
 
 pub fn destroyShader(self: *Backend, handle: u32) void {
@@ -524,18 +518,13 @@ pub fn start(self: *Backend, instance_count: usize) Error!bool {
     if (self.width == 0 or self.height == 0) return false;
 
     const swapchain = &self.swapchain;
-    if (!swapchain.fits(self.width, self.height, self.vsync))
-        if (!try self.resize()) return false;
+    // The window may have changed by the time an image is acquired, so try twice.
+    self.screen = for (0..2) |_| {
+        const fits = swapchain.fits(self.width, self.height, self.vsync);
+        if (!fits and !try self.resize()) return false;
 
-    const acquired = try swapchain.acquire(gpu, slot.acquired);
-
-    self.screen = acquired orelse again: {
-        if (!try self.resize()) return false;
-
-        const retried = try swapchain.acquire(gpu, slot.acquired);
-
-        break :again retried orelse return false;
-    };
+        if (try swapchain.acquire(gpu, slot.acquired)) |screen| break screen;
+    } else return false;
     self.recording = true;
     errdefer self.abandon();
 
@@ -1271,32 +1260,6 @@ fn acquire(
         .frame_height = self.height,
         .exact = sizing == .exact,
     });
-}
-
-fn retire(self: *Backend, image: *Image) void {
-    if (image.handle == .null) return;
-
-    self.current().retire(self.gpu, .{
-        .view = image.view,
-        .image = image.handle,
-        .memory = image.memory,
-    });
-    image.* = .{};
-}
-
-fn keepShader(self: *Backend, pipeline: vk.Pipeline) Error!u32 {
-    errdefer self.gpu.device.destroyPipeline(pipeline, null);
-
-    for (self.shaders.items, 0..) |*slot, index| {
-        if (slot.* != .null) continue;
-
-        slot.* = pipeline;
-
-        return @intCast(index + 1);
-    }
-    try self.shaders.append(self.gpu.allocator, pipeline);
-
-    return @intCast(self.shaders.items.len);
 }
 
 fn resize(self: *Backend) Error!bool {
