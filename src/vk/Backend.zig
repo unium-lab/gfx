@@ -216,6 +216,11 @@ const Load = enum {
     keep,
 };
 
+const View = struct {
+    viewport: vk.Rect2D,
+    scissor: vk.Rect2D,
+};
+
 const Bound = enum {
     nothing,
     other,
@@ -257,6 +262,7 @@ rendering: ?*Image = null,
 rendering_area: vk.Rect2D = undefined,
 bound: Bound = .nothing,
 picture: u32 = 0,
+viewed: ?View = null,
 open: usize = 0,
 layers: [max_depth]Open = undefined,
 
@@ -511,6 +517,7 @@ pub fn start(self: *Backend, instance_count: usize) Error!bool {
     self.cleared = false;
     self.rendering = null;
     self.bound = .nothing;
+    self.viewed = null;
     self.open = 0;
 
     return true;
@@ -860,7 +867,10 @@ fn runShader(
     const whole = Part.whole(&destination.image);
     self.enter(&destination.image, whole, .discard, &.{&source.image});
     self.bind(pipeline);
-    self.view(whole, whole);
+    self.view(.{
+        .viewport = whole,
+        .scissor = whole,
+    });
     self.pushPass(&source.image, block);
     self.gpu.device.cmdDraw(self.commands, 4, 1, 0, 0);
 }
@@ -1045,7 +1055,10 @@ fn filter(
 
     const constants: [4]f32 = .{ 0, 0, 0, how.mix };
     self.gpu.device.cmdSetBlendConstants(self.commands, &constants);
-    self.view(drawn, drawn);
+    self.view(.{
+        .viewport = drawn,
+        .scissor = drawn,
+    });
     self.pushPass(source.image, block);
     self.gpu.device.cmdDraw(self.commands, 4, 1, 0, 0);
 }
@@ -1111,29 +1124,30 @@ fn bind(self: *Backend, pipeline: vk.Pipeline) void {
 }
 
 fn viewFrame(self: *Backend, sheet: Sheet, cut: Area) bool {
-    const shown = cut.intersect(sheet.area);
+    const area = sheet.area;
+    const shown = cut.intersect(area);
     if (shown.isEmpty()) return false;
 
-    self.gpu.device.cmdSetViewport(self.commands, 0, &.{.{
-        .x = @floatFromInt(-sheet.area.left),
-        .y = @floatFromInt(-sheet.area.top),
-        .width = @floatFromInt(self.width),
-        .height = @floatFromInt(self.height),
-        .min_depth = 0,
-        .max_depth = 1,
-    }});
-    self.gpu.device.cmdSetScissor(self.commands, 0, &.{rectangle(
-        shown.left - sheet.area.left,
-        shown.top - sheet.area.top,
-        shown.width(),
-        shown.height(),
-    )});
+    self.view(.{
+        .viewport = rectangle(-area.left, -area.top, self.width, self.height),
+        .scissor = rectangle(
+            shown.left - area.left,
+            shown.top - area.top,
+            shown.width(),
+            shown.height(),
+        ),
+    });
 
     return true;
 }
 
-fn view(self: *Backend, onto: vk.Rect2D, cut: vk.Rect2D) void {
-    const bounds = floats(onto);
+fn view(self: *Backend, wanted: View) void {
+    // Setting them to what they already are costs an AMD GPU as much as a change.
+    if (std.meta.eql(self.viewed, wanted)) return;
+
+    self.viewed = wanted;
+
+    const bounds = floats(wanted.viewport);
 
     self.gpu.device.cmdSetViewport(self.commands, 0, &.{.{
         .x = bounds[0],
@@ -1143,7 +1157,7 @@ fn view(self: *Backend, onto: vk.Rect2D, cut: vk.Rect2D) void {
         .min_depth = 0,
         .max_depth = 1,
     }});
-    self.gpu.device.cmdSetScissor(self.commands, 0, &.{cut});
+    self.gpu.device.cmdSetScissor(self.commands, 0, &.{wanted.scissor});
 }
 
 fn pushRect(self: *Backend, image: u32, bindings: Bindings) void {
