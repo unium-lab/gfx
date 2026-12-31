@@ -1,6 +1,6 @@
 const std = @import("std");
 
-const Color = @import("Color.zig");
+const Color = @import("color.zig").Color;
 pub const Layout = @import("text/Layout.zig");
 pub const Typesetter = @import("text/Typesetter.zig");
 

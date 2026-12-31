@@ -1,4 +1,4 @@
-const Color = @import("Color.zig");
+const Color = @import("color.zig").Color;
 const Corners = @import("geometry.zig").Corners;
 const MaterialFill = @import("material.zig").MaterialFill;
 

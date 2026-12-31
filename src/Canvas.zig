@@ -1,6 +1,6 @@
 const std = @import("std");
 
-const Color = @import("Color.zig");
+const Color = @import("color.zig").Color;
 const effects_zig = @import("effects.zig");
 const Effect = effects_zig.Effect;
 const max_shader_params = effects_zig.max_shader_params;
@@ -975,12 +975,7 @@ fn padded(params: []const [4]f32) [max_shader_params][4]f32 {
 }
 
 fn bytes(color: Color) [4]u8 {
-    return .{
-        color.r,
-        color.g,
-        color.b,
-        color.a,
-    };
+    return @bitCast(color);
 }
 
 fn vector(color: Color) [4]f32 {
