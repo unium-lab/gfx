@@ -45,6 +45,8 @@ const max_instances = 16384;
 const max_layers = 1024;
 const max_image_changes = 2048;
 const max_passes = 1024;
+// Each one doubles the room, so this is more than there can be.
+const max_growths = 16;
 
 pub const Options = struct {
     surface: Surface,
@@ -165,6 +167,7 @@ const Command = struct {
     at: usize,
 
     const Kind = enum {
+        growth,
         image,
         layer_begin,
         layer_end,
@@ -188,6 +191,7 @@ scale: f32 = 1,
 
 instances: []Instance = &.{},
 instance_count: usize = 0,
+growth_count: usize = 0,
 layers: []LayerRecord,
 layer_count: usize = 0,
 commands: []Command,
@@ -203,7 +207,7 @@ pub fn init(allocator: std.mem.Allocator, options: Options) Error!Canvas {
     const layers = try allocator.alloc(LayerRecord, max_layers);
     errdefer allocator.free(layers);
 
-    const command_count = max_layers * 2 + max_image_changes + max_passes;
+    const command_count = max_layers * 2 + max_image_changes + max_passes + max_growths;
     const commands = try allocator.alloc(Command, command_count);
     errdefer allocator.free(commands);
 
@@ -248,6 +252,7 @@ pub fn deinit(self: *Canvas) void {
 pub fn begin(self: *Canvas, frame: Frame) void {
     self.scale = frame.scale;
     self.instance_count = 0;
+    self.growth_count = 0;
     self.bound_image = 0;
     self.image_changes = 0;
     self.layer_count = 0;
@@ -319,6 +324,10 @@ fn replayCommand(
 ) Error!void {
     const backend = &self.backend;
     switch (command.kind) {
+        .growth => {
+            replay.flush(backend, command.at);
+            backend.bindInstances(command.index);
+        },
         .image => {
             replay.flush(backend, command.at);
             replay.bound = @intCast(command.index);
@@ -708,13 +717,20 @@ fn fillWithMaterial(
 }
 
 fn hasRoom(self: *Canvas) bool {
-    if (self.instance_count < self.instances.len) return true;
+    return self.instance_count < self.instances.len or self.makeRoom();
+}
+
+fn makeRoom(self: *Canvas) bool {
+    // Called this rarely, it must not cost the loops over shapes their registers.
+    @branchHint(.cold);
 
     const count = self.instance_count;
     if (count < max_instances) {
-        if (self.backend.growInstances(count)) |instances| {
+        if (self.backend.growInstances()) |instances| {
             const limit = @min(instances.len, max_instances);
             self.instances = instances[0..limit];
+            self.growth_count += 1;
+            self.record(.growth, self.growth_count);
 
             return true;
         }

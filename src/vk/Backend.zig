@@ -350,8 +350,8 @@ pub fn beginFrame(self: *Backend, settings: FrameSettings) []Instance {
     return slot.instances();
 }
 
-pub fn growInstances(self: *Backend, kept: usize) ?[]Instance {
-    return self.current().growInstances(self.gpu, kept) catch null;
+pub fn growInstances(self: *Backend) ?[]Instance {
+    return self.current().growInstances(self.gpu) catch null;
 }
 
 pub fn updateAtlas(self: *Backend, atlas: *const Atlas) Error!void {
@@ -532,12 +532,7 @@ pub fn start(self: *Backend, instance_count: usize) Error!bool {
     try gpu.device.beginCommandBuffer(self.commands, &.{
         .flags = .{ .one_time_submit = true },
     });
-    gpu.device.cmdBindVertexBuffers(
-        self.commands,
-        0,
-        &.{slot.block.buffer},
-        &.{0},
-    );
+    self.bindInstances(0);
 
     slot.seal(instance_count);
     self.frame_block = try self.uniform(FrameBlock{ .size = self.size() });
@@ -618,6 +613,13 @@ pub fn abandon(self: *Backend) void {
     gpu.device.destroySemaphore(slot.acquired, null);
     slot.acquired = gpu.device.createSemaphore(&.{}, null) catch .null;
     self.rendering = null;
+}
+
+/// The ones written after the frame had grown `times` times.
+pub fn bindInstances(self: *Backend, times: usize) void {
+    const buffer = self.current().buffer(times);
+
+    self.gpu.device.cmdBindVertexBuffers(self.commands, 0, &.{buffer}, &.{0});
 }
 
 pub fn draw(self: *Backend, first: usize, count: usize, image: u32) void {

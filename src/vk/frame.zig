@@ -53,14 +53,19 @@ const Block = struct {
             },
             .sharing_mode = .exclusive,
         }, null);
-        self.memory = try gpu.allocate(
-            gpu.device.getBufferMemoryRequirements(self.buffer),
-            .{
-                .host_visible = true,
-                .host_coherent = true,
-            },
-            .{ .buffer = self.buffer },
-        );
+
+        const needs = gpu.device.getBufferMemoryRequirements(self.buffer);
+        const owner: vk.MemoryDedicatedAllocateInfo = .{ .buffer = self.buffer };
+        const writable: vk.MemoryPropertyFlags = .{
+            .host_visible = true,
+            .host_coherent = true,
+        };
+        const local = writable.merge(.{ .device_local = true });
+
+        // The GPU reads its own memory faster, but the part of it that the
+        // host can write to may be missing or full.
+        self.memory = gpu.allocate(needs, local, owner) catch
+            try gpu.allocate(needs, writable, owner);
         try gpu.device.bindBufferMemory(self.buffer, self.memory, 0);
 
         const whole = vk.WHOLE_SIZE;
@@ -93,6 +98,8 @@ pub const Slot = struct {
 
     // Holds the instances of the frame, then its uniform blocks.
     block: Block = .{},
+    // The ones before `block` that the frame outgrew.
+    outgrown: std.ArrayList(vk.Buffer) = .empty,
     spill: Block = .{},
     used: usize = 0,
     spilled: usize = 0,
@@ -128,6 +135,7 @@ pub const Slot = struct {
     pub fn deinit(self: *Slot, gpu: *Gpu) void {
         for (self.retired.items) |item| item.destroy(gpu);
         self.retired.deinit(gpu.allocator);
+        self.outgrown.deinit(gpu.allocator);
         self.block.retired().destroy(gpu);
         gpu.device.destroySemaphore(self.acquired, null);
         gpu.device.destroyFence(self.done, null);
@@ -163,6 +171,7 @@ pub const Slot = struct {
             self.roomy = 0;
         }
 
+        self.outgrown.clearRetainingCapacity();
         self.spill = .{};
         self.used = 0;
         self.spilled = 0;
@@ -177,20 +186,25 @@ pub const Slot = struct {
         return first[0..count];
     }
 
-    /// Before anything of the frame is recorded.
-    pub fn growInstances(
-        self: *Slot,
-        gpu: *Gpu,
-        kept: usize,
-    ) Error![]Instance {
-        const bytes = kept * @sizeOf(Instance);
-        const held = self.block;
+    /// The instances go on at the same index in the new block. The ones before
+    /// stay in the old block, as the host is slow to read them back.
+    pub fn growInstances(self: *Slot, gpu: *Gpu) Error![]Instance {
+        const larger: Block = try .create(gpu, self.block.bytes.len * 2);
+        errdefer larger.retired().destroy(gpu);
 
-        self.block = try .create(gpu, held.bytes.len * 2);
-        @memcpy(self.block.bytes[0..bytes], held.bytes[0..bytes]);
-        held.retired().destroy(gpu);
+        try self.outgrown.ensureUnusedCapacity(gpu.allocator, 1);
+        try self.retired.append(gpu.allocator, self.block.retired());
+        self.outgrown.appendAssumeCapacity(self.block.buffer);
+        self.block = larger;
 
         return self.instances();
+    }
+
+    /// The buffer with the instances after the frame has grown `times` times.
+    pub fn buffer(self: *const Slot, times: usize) vk.Buffer {
+        const outgrown = self.outgrown.items;
+
+        return if (times < outgrown.len) outgrown[times] else self.block.buffer;
     }
 
     fn resize(self: *Slot, gpu: *Gpu, least: usize) Error!void {
