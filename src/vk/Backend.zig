@@ -410,13 +410,8 @@ pub fn createImage(
     });
     errdefer image.destroy(gpu);
 
-    // Smaller copies, so that an image shown small does not shimmer.
-    var total: usize = 0;
-    for (1..count) |index|
-        total += levelBytes(width, height, @intCast(index));
-
-    const smaller = try gpu.allocator.alloc(u8, total);
-    defer gpu.allocator.free(smaller);
+    var arena: std.heap.ArenaAllocator = .init(gpu.allocator);
+    defer arena.deinit();
 
     var patches: [32]image_zig.Patch = undefined;
     patches[0] = .{
@@ -426,32 +421,9 @@ pub fn createImage(
         .pixels = pixels.ptr,
     };
 
-    var source = pixels;
-    var used: usize = 0;
-
-    for (1..count) |index| {
-        const number: u32 = @intCast(index);
-        const level_width = image_zig.levelSize(width, number);
-        const level_height = image_zig.levelSize(height, number);
-        const bytes = levelBytes(width, height, number);
-        const halved = smaller[used..][0..bytes];
-
-        image_zig.halve(
-            source,
-            image_zig.levelSize(width, number - 1),
-            image_zig.levelSize(height, number - 1),
-            halved,
-        );
-        patches[index] = .{
-            .level = number,
-            .width = level_width,
-            .height = level_height,
-            .row_length = level_width,
-            .pixels = halved.ptr,
-        };
-        source = halved;
-        used += halved.len;
-    }
+    // Smaller copies, so that an image shown small does not shimmer.
+    for (patches[1..count], patches[0 .. count - 1]) |*smaller, larger|
+        smaller.* = try image_zig.halve(arena.allocator(), larger);
 
     try image_zig.upload(gpu, &image, patches[0..count], 4);
 
@@ -1319,12 +1291,6 @@ fn textureUsage(gpu: *const Gpu) vk.ImageUsageFlags {
         .host_transfer = gpu.host_copy,
         .transfer_dst = !gpu.host_copy,
     };
-}
-
-fn levelBytes(width: u32, height: u32, number: u32) usize {
-    const level_width: usize = image_zig.levelSize(width, number);
-
-    return level_width * image_zig.levelSize(height, number) * 4;
 }
 
 fn rectangle(x: i32, y: i32, width: u32, height: u32) vk.Rect2D {

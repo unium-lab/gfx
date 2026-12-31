@@ -404,31 +404,40 @@ fn copyThroughBuffer(
     image.layout = .sampled;
 }
 
-pub fn halve(source: []const u8, width: u32, height: u32, into: []u8) void {
-    const half_width = levelSize(width, 1);
-    const half_height = levelSize(height, 1);
+/// The next smaller level of an image with four channels.
+pub fn halve(allocator: std.mem.Allocator, source: Patch) std.mem.Allocator.Error!Patch {
+    const width = levelSize(source.width, 1);
+    const height = levelSize(source.height, 1);
+    const pixels: [*]const [4]u8 = @ptrCast(source.pixels);
+    const halved = try allocator.alloc([4]u8, @as(usize, width) * height);
 
-    for (0..half_height) |y| {
-        const top = @min(y * 2, height - 1);
-        const bottom = @min(y * 2 + 1, height - 1);
+    const Channels = @Vector(4, u16);
+    const two: Channels = @splat(2);
+    const four: Channels = @splat(4);
 
-        for (0..half_width) |x| {
-            const left = @min(x * 2, width - 1);
-            const right = @min(x * 2 + 1, width - 1);
-            const corners = [_]usize{
-                (top * width + left) * 4,
-                (top * width + right) * 4,
-                (bottom * width + left) * 4,
-                (bottom * width + right) * 4,
-            };
-            const halved = into[(y * half_width + x) * 4 ..][0..4];
-            for (halved, 0..) |*channel, index| {
-                var sum: u32 = 0;
-                for (corners) |corner| sum += source[corner + index];
-                channel.* = @intCast((sum + 2) / 4);
-            }
+    for (0..height) |y| {
+        const top = pixels + y * 2 * source.width;
+        const bottom = pixels + @min(y * 2 + 1, source.height - 1) * source.width;
+
+        for (halved[y * width ..][0..width], 0..) |*pixel, x| {
+            const left = x * 2;
+            const right = @min(left + 1, source.width - 1);
+
+            const upper = @as(Channels, top[left]) + @as(Channels, top[right]);
+            const lower = @as(Channels, bottom[left]) + @as(Channels, bottom[right]);
+            const average: @Vector(4, u8) = @intCast((upper + lower + two) / four);
+
+            pixel.* = average;
         }
     }
+
+    return .{
+        .level = source.level + 1,
+        .width = width,
+        .height = height,
+        .row_length = width,
+        .pixels = @ptrCast(halved.ptr),
+    };
 }
 
 pub fn levelSize(side: u32, level: u32) u32 {

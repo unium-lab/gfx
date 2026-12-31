@@ -374,27 +374,25 @@ pub fn createImage(self: *Canvas, data: ImageData) Error!Image {
 
     // Everything is blended with premultiplied alpha, so the image is
     // brought into that form once, here.
-    const pixels = try allocator.alloc(u8, data.pixels.len);
+    const pixels = try allocator.alloc([4]u8, data.pixels.len / 4);
     defer allocator.free(pixels);
 
-    var offset: usize = 0;
-    while (offset < pixels.len) : (offset += 4) {
-        const alpha: u32 = data.pixels[offset + 3];
+    const Channels = @Vector(4, u16);
+    const half: Channels = @splat(127);
+    const whole: Channels = @splat(255);
 
-        for (0..3) |channel| {
-            const value: u32 = data.pixels[offset + channel];
-            const multiplied = (value * alpha + 127) / 255;
+    for (pixels, std.mem.bytesAsSlice([4]u8, data.pixels)) |*pixel, straight| {
+        const color: Channels = straight;
+        const alpha: Channels = .{ color[3], color[3], color[3], 255 };
+        const multiplied: @Vector(4, u8) = @intCast((color * alpha + half) / whole);
 
-            pixels[offset + channel] = @intCast(multiplied);
-        }
-
-        pixels[offset + 3] = @intCast(alpha);
+        pixel.* = multiplied;
     }
 
     const made = try self.backend.createImage(
         data.width,
         data.height,
-        pixels,
+        std.mem.sliceAsBytes(pixels),
     );
 
     return @fromBackingInt(made);
