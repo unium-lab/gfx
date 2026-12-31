@@ -14,7 +14,7 @@ pub const Raster = struct {
     height: u32,
     x: u32,
     y: u32,
-    kind: f32,
+    kind: Instance.Kind,
 };
 
 pub const Key = struct {
@@ -138,7 +138,7 @@ fn draw(
             .height = bitmap.rows,
             .x = spot.x,
             .y = spot.y,
-            .kind = Instance.kind_glyph,
+            .kind = .glyph,
         };
     }
     if (bitmap.pixel_mode != ft.FT_PIXEL_MODE_BGRA) return null;
@@ -171,7 +171,7 @@ fn draw(
         .height = height,
         .x = spot.x,
         .y = spot.y,
-        .kind = Instance.kind_color_glyph,
+        .kind = .color_glyph,
     };
 }
 

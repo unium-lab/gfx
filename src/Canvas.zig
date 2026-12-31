@@ -492,14 +492,14 @@ pub fn image(self: *Canvas, picture: Picture) void {
             width,
             height,
         },
-        .fill = .{ 1, 1, 1, picture.opacity },
+        .fill = bytes(Color.white.alpha(picture.opacity)),
         .radii = self.pixelRadii(picture.corners, width, height),
-        .border_color = vector(picture.border.color),
+        .border_color = bytes(picture.border.color),
         .clip = state.clip.bounds,
         .clip_radii = state.clip.radii,
         .border_width = picture.border.width * s,
         .uv = uv,
-        .kind = Instance.kind_image,
+        .kind = .image,
     });
 }
 
@@ -571,7 +571,7 @@ pub fn text(self: *Canvas, t: Text) void {
     });
     if (hidden) return;
 
-    const fill = vector(t.color);
+    const fill = bytes(t.color);
 
     for (layout.glyphs) |glyph| {
         const raster = glyph.image orelse continue;
@@ -587,8 +587,6 @@ pub fn text(self: *Canvas, t: Text) void {
         self.add(.{
             .rect = .{ x, y, width, height },
             .fill = fill,
-            .radii = .{ 0, 0, 0, 0 },
-            .border_color = .{ 0, 0, 0, 0 },
             .clip = state.clip.bounds,
             .clip_radii = state.clip.radii,
             .uv = .{
@@ -615,7 +613,7 @@ pub fn rect(self: *Canvas, r: Rect) void {
     const corner_radii = self.pixelRadii(r.corners, width, height);
     // A material fills the shape from what is drawn so far, and the
     // border, if any, is drawn over it as a shape with nothing inside.
-    var fill = vector(r.color);
+    var fill = bytes(r.color);
 
     if (r.material) |material| {
         self.fillWithMaterial(material, box, corner_radii, state);
@@ -630,7 +628,7 @@ pub fn rect(self: *Canvas, r: Rect) void {
         .rect = .{ left, top, width, height },
         .fill = fill,
         .radii = corner_radii,
-        .border_color = vector(r.border.color),
+        .border_color = bytes(r.border.color),
         .clip = state.clip.bounds,
         .clip_radii = state.clip.radii,
         .border_width = r.border.width * s,
@@ -960,6 +958,15 @@ fn padded(params: []const [4]f32) [max_shader_params][4]f32 {
     @memcpy(all[0..count], params[0..count]);
 
     return all;
+}
+
+fn bytes(color: Color) [4]u8 {
+    return .{
+        color.r,
+        color.g,
+        color.b,
+        color.a,
+    };
 }
 
 fn vector(color: Color) [4]f32 {

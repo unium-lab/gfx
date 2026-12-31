@@ -336,25 +336,22 @@ fn build(
 }
 
 const instance_attributes = attributes: {
-    const fields = .{
-        .{ "rect", 4 },
-        .{ "fill", 4 },
-        .{ "radii", 4 },
-        .{ "border_color", 4 },
-        .{ "clip", 4 },
-        .{ "border_width", 1 },
-        .{ "uv", 4 },
-        .{ "kind", 1 },
-        .{ "clip_radii", 4 },
-    };
-    var described: [fields.len]vk.VertexInputAttributeDescription = undefined;
+    const fields = @typeInfo(Instance).@"struct";
+    const count = fields.field_names.len;
+    var described: [count]vk.VertexInputAttributeDescription = undefined;
 
-    for (fields, 0..) |field, location| {
+    for (fields.field_names, fields.field_types, 0..) |name, Field, location| {
         described[location] = .{
             .location = location,
             .binding = 0,
-            .format = if (field[1] == 4) .r32g32b32a32_sfloat else .r32_sfloat,
-            .offset = @offsetOf(Instance, field[0]),
+            .format = switch (Field) {
+                f32 => .r32_sfloat,
+                Instance.Kind => .r32_uint,
+                [4]f32 => .r32g32b32a32_sfloat,
+                [4]u8 => .r8g8b8a8_unorm,
+                else => @compileError("no vertex format for " ++ name),
+            },
+            .offset = @offsetOf(Instance, name),
         };
     }
 

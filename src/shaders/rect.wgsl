@@ -8,20 +8,20 @@ struct Frame {
 @group(0) @binding(3) var bilinear: sampler;
 @group(0) @binding(4) var<uniform> frame: Frame;
 
-const kind_glyph = 1.0;
-const kind_color_glyph = 2.0;
-const kind_image = 3.0;
+const kind_color_glyph = 0u;
+const kind_glyph = 1u;
+const kind_image = 2u;
 
 struct Instance {
     @location(0) rect: vec4f,
-    @location(1) fill: vec4f,
-    @location(2) radii: vec4f,
-    @location(3) border_color: vec4f,
-    @location(4) clip: vec4f,
+    @location(1) radii: vec4f,
+    @location(2) clip: vec4f,
+    @location(3) clip_radii: vec4f,
+    @location(4) uv: vec4f,
     @location(5) border_width: f32,
-    @location(6) uv: vec4f,
-    @location(7) kind: f32,
-    @location(8) clip_radii: vec4f,
+    @location(6) kind: u32,
+    @location(7) fill: vec4f,
+    @location(8) border_color: vec4f,
 }
 
 struct Varyings {
@@ -36,7 +36,7 @@ struct Varyings {
     @location(7) @interpolate(flat) clip: vec4f,
     @location(8) @interpolate(flat) clip_radii: vec4f,
     @location(9) @interpolate(flat) border_width: f32,
-    @location(10) @interpolate(flat) kind: f32,
+    @location(10) @interpolate(flat) kind: u32,
 }
 
 fn premultiply(color: vec4f) -> vec4f {
